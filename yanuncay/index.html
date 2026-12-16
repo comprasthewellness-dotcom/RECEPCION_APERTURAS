@@ -115,7 +115,7 @@ img{max-width:100%}[hidden]{display:none!important}
 <header class="band"><div class="wrap">
   <div class="top">
     <div>
-      <p class="kicker">Recepción de insumos de apertura</p>
+      <p class="kicker">ECU.A3.6.2.F.04 · V01 · Recepción de insumos de apertura</p>
       <h1 id="title">Plaza Yanuncay</h1>
       <p class="src" id="src">Cargando lista…</p>
     </div>
@@ -700,6 +700,10 @@ function buildPDF(a) {
     let fy = 70;
     fotos.forEach(l => { if (fy > 600) { doc.addPage(); fy = 50; } doc.text(l.d + ': ' + NOV[l.n], 40, fy); try { const p = doc.getImageProperties(l.f); const w = 240, h = w * p.height / p.width; doc.addImage(l.f, 'JPEG', 40, fy + 8, w, h); fy += h + 30; } catch (x) { fy += 20; } });
   }
+  // pie de documento controlado (gestión documental)
+  const np = doc.getNumberOfPages();
+  for (let i = 1; i <= np; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110); doc.text('Generada con ECU.A3.6.2.F.04 V01', 40, 825); }
+  doc.setTextColor(0);
   return doc.output('blob');
 }
 async function exportCSV() {
