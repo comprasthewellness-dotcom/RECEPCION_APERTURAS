@@ -330,9 +330,11 @@ let REC = {};
 function recompute() {
   REC = {};
   S.actas.forEach(a => !a.anulada && a.lines.forEach(l => {
-    const r = REC[l.id] || (REC[l.id] = {c:0, nov:false, prov:null, extra:l.x ? l : null});
-    r.c += l.c; if (l.n) r.nov = true; r.prov = l.p;
+    const r = REC[l.id] || (REC[l.id] = {c:0, s:0, nov:false, prov:null, extra:l.x ? l : null});
+    r.c += Number(l.c) || 0; r.s += Number(l.s) || 0; if (l.n) r.nov = true; r.prov = l.p;
   }));
+  // lo que llega de más no cuenta para completar el ítem: se topa en lo pedido y el exceso queda como "llegó de más"
+  Object.entries(REC).forEach(([id, r]) => { const q = BYID[id] ? BYID[id].q : 0; if (q && r.c > q) { r.s += r.c - q; r.c = q; } });
 }
 function itemsAll() {
   const extras = [];
@@ -349,6 +351,27 @@ function estado(it) {
   return 'ok';
 }
 const EST = {pend:['Pendiente','var(--mute)'], part:['Parcial','var(--part)'], ok:['Completo','var(--ok)'], nov:['Con novedad','var(--bad)']};
+// notas de cantidad de una línea de acta: lo que llegó de más y lo que todavía falta
+function lineNote(l) {
+  const out = [], u = l.u ? ' ' + l.u : '';
+  if (l.s > 0) out.push('Llegó de más: ' + fmt(l.s) + u);
+  const falta = l.q ? l.q - (l.prev || 0) - l.c : 0;
+  if (l.q && falta > 0) out.push('Parcial: faltan ' + fmt(falta) + u);
+  return out;
+}
+// cantidad escrita -> lo que cuenta (hasta lo pendiente) y lo que llegó de más
+function capQ(it, id, v) {
+  const raw = Number(String(v).replace(',', '.')) || 0;
+  const prev = REC[id] ? REC[id].c : 0; const pend = it.q ? Math.max(0, it.q - prev) : raw;
+  return {c: Math.min(raw, pend), s: Math.max(0, raw - pend), prev};
+}
+function qFlag(it, dl, pend) {
+  if (!it.q || !dl || dl.c === '' || dl.c == null) return '';
+  const v = Number(String(dl.c).replace(',', '.')) || 0, u = it.u ? ' ' + esc(it.u) : '';
+  if (v > pend) return `<span class="flag">Cuentan ${fmt(pend)}${u} (lo pendiente) · ${fmt(v - pend)}${u} quedan como «llegó de más»</span>`;
+  if (v > 0 && v < pend) return `<span class="flag" style="color:var(--part)">Parcial: faltarán ${fmt(pend - v)}${u}</span>`;
+  return '';
+}
 
 /* ---------- render ---------- */
 function renderHead() {
@@ -400,13 +423,13 @@ function rowHTML(it) {
       <select class="nv" data-f="n" aria-label="Novedad">${Object.entries(NOV).map(([k, v]) => `<option value="${k}" ${dl.n === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
       ${dl.n ? `<input class="ob" data-f="o" value="${esc(dl.o)}" placeholder="Describe la novedad (obligatorio)">
       <span class="foto">${dl.f ? `<img src="${esc(dl.f)}" alt="Foto de la novedad"> ` : ''}<label class="btn ghost" style="padding:6px 10px;min-height:36px">${dl.f ? 'Cambiar foto' : 'Agregar foto'}<input type="file" accept="image/*" capture="environment" data-f="foto" hidden></label></span>` : ''}
-      ${Number(dl.c) > pend && it.q ? `<span class="flag">Supera lo pendiente (${fmt(pend)})</span>` : ''}
+      <span class="qflag">${qFlag(it, dl, pend)}</span>
       <button class="btn ghost adm" data-act="cancel">Quitar</button>
     </div>` : `<div class="ctl">${pend > 0 || !it.q ? `${box(false)}<button class="btn ghost" data-act="part">Llegó otra cantidad</button>` : `<button class="btn ghost adm" data-act="part">Registrar otra entrega</button>`}</div>`;
   return `<div class="it ${dl ? 'on' : ''}" data-id="${esc(it.id)}">
     <div class="ph" ${foto}></div>
     <div><div class="d">${esc(it.d)}</div>
-      <div class="meta"><span class="st" style="--c:${EST[e][1]}">${EST[e][0]}</span>${esc(provOf(it))}${it.r ? ' · ' + esc(it.r) : ''}${dl && dl.por && dl.por !== L.n ? ` · <b>marcado por ${esc(dl.por)}</b>` : ''}</div>
+      <div class="meta"><span class="st" style="--c:${EST[e][1]}">${EST[e][0]}</span>${r && r.s ? `<span class="st" style="--c:var(--part)">+${fmt(r.s)} de más</span>` : ''}${esc(provOf(it))}${it.r ? ' · ' + esc(it.r) : ''}${dl && dl.por && dl.por !== L.n ? ` · <b>marcado por ${esc(dl.por)}</b>` : ''}</div>
       ${it.o ? `<div class="meta">${esc(it.o)}</div>` : ''}</div>
     <div class="nums"><span><b>${fmt(it.q)}${unit}</b>pedido</span><span><b>${fmt(c)}</b>recibido</span></div>
     ${ctl}</div>`;
@@ -431,7 +454,7 @@ function draftLines() {
   const out = [];
   Object.entries(S.lines).forEach(([id, l]) => {
     const it = BYID[id] || S.extra.find(x => x.id === id); if (!it) return;
-    out.push({id, d:it.d, r:it.r || '', q:it.q || 0, u:it.u || '', c:Number(String(l.c).replace(',', '.')) || 0, p:(l.p || '').trim().toUpperCase(), n:l.n || '', o:(l.o || '').trim(), f:l.f || '', x:id.startsWith('X-')});
+    out.push({id, d:it.d, r:it.r || '', q:it.q || 0, u:it.u || '', ...capQ(it, id, l.c), p:(l.p || '').trim().toUpperCase(), n:l.n || '', o:(l.o || '').trim(), f:l.f || '', x:id.startsWith('X-')});
   });
   return out;
 }
@@ -455,6 +478,8 @@ $('#list').addEventListener('click', e => {
 $('#list').addEventListener('input', e => {
   const t = e.target; const k = t.dataset.f; if (!k || k === 'foto') return;
   const id = t.closest('.it').dataset.id; S.lines[id][k] = t.value; push(id); renderDock();
+  if (k === 'c') { const it = BYID[id] || itemsAll().find(x => x.id === id); const qf = t.closest('.it').querySelector('.qflag');
+    if (it && qf) qf.innerHTML = qFlag(it, S.lines[id], Math.max(0, (it.q || 0) - (REC[id] ? REC[id].c : 0))); }
 });
 $('#list').addEventListener('change', async e => {
   const t = e.target; const it = t.closest('.it'); if (!it) return; const id = it.dataset.id;
@@ -509,18 +534,18 @@ $('#addX').addEventListener('click', () => {
 /* ---------- sign ---------- */
 $('#goSign').addEventListener('click', () => {
   const ls = draftLines();
-  const bad = ls.filter(l => !(l.c > 0) || !l.p || (l.n && !l.o));
+  const bad = ls.filter(l => !(l.c > 0 || l.s > 0) || !l.p || (l.n && !l.o));
   if (bad.length) {
-    openOv(`<h2>Faltan datos en ${bad.length} ítem${bad.length > 1 ? 's' : ''}</h2><ul>${bad.map(l => `<li>${esc(l.d)}: ${!(l.c > 0) ? 'cantidad' : !l.p ? 'proveedor' : 'descripción de la novedad'}</li>`).join('')}</ul><div><button class="btn" data-close>Volver a la lista</button></div>`);
+    openOv(`<h2>Faltan datos en ${bad.length} ítem${bad.length > 1 ? 's' : ''}</h2><ul>${bad.map(l => `<li>${esc(l.d)}: ${!(l.c > 0 || l.s > 0) ? 'cantidad' : !l.p ? 'proveedor' : 'descripción de la novedad'}</li>`).join('')}</ul><div><button class="btn" data-close>Volver a la lista</button></div>`);
     return;
   }
   const groups = byProv(ls);
   const s = openOv(`<h2>Firmar recepción</h2>
     <p class="note">Se crea una sola acta con todo lo recibido (${ls.length} ítem${ls.length > 1 ? 's' : ''} de ${Object.keys(groups).length} proveedor${Object.keys(groups).length > 1 ? 'es' : ''}). Una vez firmada, las cantidades no se pueden cambiar.</p>
     <div class="grp">${Object.entries(groups).map(([p, g]) => {
-      const nov = g.filter(l => l.n).length, ex = g.filter(l => l.q && l.c > l.q - (REC[l.id] ? REC[l.id].c : 0)).length;
-      return `<h3><span>${esc(p)}</span><span class="note">${g.length} ítem${g.length > 1 ? 's' : ''}${nov ? ` · <span class="flag">${nov} con novedad</span>` : ''}${ex ? ` · <span class="flag">${ex} sobre lo pedido</span>` : ''}</span></h3>
-      <ul style="margin-bottom:10px">${g.map(l => `<li>${esc(l.d)}: <b>${fmt(l.c)}${l.u ? ' ' + esc(l.u) : ''}</b>${l.n ? ` · <span class="flag">${esc(NOV[l.n])}</span>` : ''}</li>`).join('')}</ul>`; }).join('')}</div>
+      const nov = g.filter(l => l.n).length, ex = g.filter(l => l.s > 0).length, pa = g.filter(l => lineNote(l).some(t => t.startsWith('Parcial'))).length;
+      return `<h3><span>${esc(p)}</span><span class="note">${g.length} ítem${g.length > 1 ? 's' : ''}${nov ? ` · <span class="flag">${nov} con novedad</span>` : ''}${ex ? ` · <span class="flag">${ex} llegaron de más</span>` : ''}${pa ? ` · <span class="flag" style="color:var(--part)">${pa} parcial${pa > 1 ? 'es' : ''}</span>` : ''}</span></h3>
+      <ul style="margin-bottom:10px">${g.map(l => `<li>${esc(l.d)}: <b>${fmt(l.c)}${l.u ? ' ' + esc(l.u) : ''}</b>${l.n ? ` · <span class="flag">${esc(NOV[l.n])}</span>` : ''}${lineNote(l).map(t => ` · <span class="flag">${esc(t)}</span>`).join('')}</li>`).join('')}</ul>`; }).join('')}</div>
     <label class="l">N° de guías o facturas recibidas (opcional)<input id="rxG" placeholder="Ej.: KYWI 001-234, POLIT 5567"></label>
     <div><div class="l" style="margin-bottom:4px">Fotos de la recepción (opcional)</div>
       <p class="note" style="margin:0 0 6px">La mercadería recibida, la guía o factura firmada… Van dentro del PDF. Máximo 6.</p>
@@ -555,7 +580,7 @@ $('#goSign').addEventListener('click', () => {
     const ymd = d.toISOString().slice(0, 10).replace(/-/g, ''), hm = String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
     const id = `${CODE}-${ymd}-${hm}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
     const acta = {id, prov:Object.keys(groups).join(' / '), guia:($('#rxG').value || '').trim(), nombre:n, correo:m, firma, at:now, sede:SEDE, fotos:fotosRx.slice(),
-      lines:Object.values(groups).flat().map(l => ({id:l.id, d:l.d, r:l.r, q:l.q, u:l.u, c:l.c, p:l.p, n:l.n, o:l.o, f:l.f, x:l.x, prev:REC[l.id] ? REC[l.id].c : 0}))};
+      lines:Object.values(groups).flat().map(l => ({id:l.id, d:l.d, r:l.r, q:l.q, u:l.u, c:l.c, s:l.s || 0, p:l.p, n:l.n, o:l.o, f:l.f, x:l.x, prev:REC[l.id] ? REC[l.id].c : 0}))};
     acta.cod = await verif(acta);
     err.textContent = 'Guardando en línea…';
     try {
@@ -575,7 +600,7 @@ $('#goSign').addEventListener('click', () => {
   };
 });
 async function verif(a) {
-  const txt = JSON.stringify([a.id, a.prov, a.guia, a.nombre, a.correo, a.at, a.lines.map(l => [l.id, l.c, l.p, l.n, l.o])]);
+  const txt = JSON.stringify([a.id, a.prov, a.guia, a.nombre, a.correo, a.at, a.lines.map(l => l.s ? [l.id, l.c, l.p, l.n, l.o, l.s] : [l.id, l.c, l.p, l.n, l.o])]);
   try { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt)); return [...new Uint8Array(h)].slice(0, 4).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase(); }
   catch (e) { let h = 0; for (const ch of txt) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h.toString(16).toUpperCase().padStart(8, '0'); }
 }
@@ -603,7 +628,7 @@ function actaText(a) {
   L.push(`Total: ${a.lines.length} ítems${nov ? `, ${nov} con novedad` : ''}`, '');
   Object.entries(byProv(a.lines)).forEach(([p, g]) => {
     L.push(`== ${p} ==`);
-    g.forEach(l => L.push(`- ${l.d}: ${fmt(l.c)}${l.u ? ' ' + l.u : ''} de ${fmt(l.q)}${l.c === l.q - (l.prev || 0) ? ' OK' : ''}${l.n ? ` | NOVEDAD: ${NOV[l.n]}: ${l.o}` : ''}${l.x ? ' (no listado)' : ''}`));
+    g.forEach(l => L.push(`- ${l.d}: ${fmt(l.c)}${l.u ? ' ' + l.u : ''} de ${fmt(l.q)}${l.c === l.q - (l.prev || 0) ? ' OK' : ''}${lineNote(l).map(t => ' | ' + t).join('')}${l.n ? ` | NOVEDAD: ${NOV[l.n]}: ${l.o}` : ''}${l.x ? ' (no listado)' : ''}`));
     L.push('');
   });
   L.push(`Firmado en pantalla por ${a.nombre}. Código de verificación: ${a.cod}`);
@@ -637,7 +662,7 @@ function renderActas() {
         <div style="text-align:right">${a.anulada ? '<span class="stamp" style="border-color:var(--bad);color:var(--bad)">ANULADA</span>' : '<span class="stamp">RECIBIDO</span>'}<br>${a.firma ? `<img class="sig" src="${esc(a.firma)}" alt="Firma de ${esc(a.nombre)}">` : '<span class="note">Cargando firma…</span>'}</div></header>
       <div class="scroll"><table><thead><tr><th>Ítem</th><th>Proveedor</th><th>Pedido</th><th>Recibido</th><th>Novedad</th></tr></thead><tbody>
       ${a.lines.map(l => `<tr><td>${esc(l.d)}${l.x ? ' <span class="note">(no listado)</span>' : ''}</td><td>${esc(l.p)}</td><td class="n">${fmt(l.q)}${l.u ? ' ' + esc(l.u) : ''}</td><td class="n"><b>${fmt(l.c)}</b></td>
-        <td>${l.n ? `<span class="flag">${esc(NOV[l.n])}</span> ${esc(l.o)}` : '—'}${l.f ? `<br><img src="${esc(l.f)}" alt="Foto de la novedad" style="width:64px;border-radius:6px">` : ''}</td></tr>`).join('')}
+        <td>${l.n || lineNote(l).length ? (l.n ? `<span class="flag">${esc(NOV[l.n])}</span> ${esc(l.o)}` : '') + lineNote(l).map(t => `<div class="flag">${esc(t)}</div>`).join('') : '—'}${l.f ? `<br><img src="${esc(l.f)}" alt="Foto de la novedad" style="width:64px;border-radius:6px">` : ''}</td></tr>`).join('')}
       </tbody></table></div>
       ${(a.fotos || []).length ? `<div class="row" style="margin-top:8px">${a.fotos.map((src, i) => `<img src="${esc(src)}" alt="Foto de la recepción ${i + 1}" style="width:72px;height:72px;object-fit:cover;border-radius:6px">`).join('')}</div>` : ''}
       <div class="row" style="margin-top:10px">${sendButtons(a)}</div>
@@ -681,7 +706,7 @@ function buildPDF(a) {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('Acta de recepción de insumos', 40, 50);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
   [`Sede: ${a.sede}`, `Acta: ${a.id}     Código de verificación: ${a.cod}`, `Guías/facturas: ${a.guia || '—'}`, `Fecha: ${fdate(a.at)}`, `Recibió: ${a.nombre}  <${a.correo}>`].forEach((t, i) => doc.text(t, 40, 72 + i * 14));
-  doc.autoTable({startY:148, head:[['Ítem', 'Proveedor', 'Pedido', 'Recibido', 'Novedad']], body:Object.values(byProv(a.lines)).flat().map(l => [l.d + (l.x ? ' (no listado)' : ''), l.p, fmt(l.q) + (l.u ? ' ' + l.u : ''), fmt(l.c), l.n ? NOV[l.n] + ': ' + l.o : '']),
+  doc.autoTable({startY:148, head:[['Ítem', 'Proveedor', 'Pedido', 'Recibido', 'Novedad']], body:Object.values(byProv(a.lines)).flat().map(l => [l.d + (l.x ? ' (no listado)' : ''), l.p, fmt(l.q) + (l.u ? ' ' + l.u : ''), fmt(l.c), [l.n ? NOV[l.n] + ': ' + l.o : ''].concat(lineNote(l)).filter(Boolean).join(' · ')]),
     styles:{fontSize:9, cellPadding:4}, headStyles:{fillColor:[20, 24, 31]}, columnStyles:{2:{halign:'right'}, 3:{halign:'right'}}});
   let y = doc.lastAutoTable.finalY + 24; if (y > 700) { doc.addPage(); y = 60; }
   try { doc.addImage(a.firma, 'JPEG', 40, y, 180, 60); } catch (x) {}
@@ -712,7 +737,7 @@ async function exportCSV() {
   itemsAll().forEach(it => {
     const c = REC[it.id] ? REC[it.id].c : 0;
     const ls = S.actas.flatMap(a => a.lines.filter(l => l.id === it.id).map(l => ({a, l})));
-    rows.push([catOf(it), it.d, it.r, it.p, [...new Set(ls.map(x => x.l.p))].join(' / '), it.q, it.u, c, c - it.q, EST[estado(it)][0], ls.map(x => x.a.id).join(' / '), ls.filter(x => x.l.n).map(x => NOV[x.l.n] + ': ' + x.l.o).join(' / ')]);
+    rows.push([catOf(it), it.d, it.r, it.p, [...new Set(ls.map(x => x.l.p))].join(' / '), it.q, it.u, c, c - it.q, EST[estado(it)][0], ls.map(x => x.a.id).join(' / '), ls.filter(x => x.l.n).map(x => NOV[x.l.n] + ': ' + x.l.o).concat(REC[it.id] && REC[it.id].s ? ['Llegó de más: ' + fmt(REC[it.id].s)] : []).join(' / ')]);
   });
   try { await downloads.save({filename:`Recepcion ${SEDE} ${new Date().toISOString().slice(0, 10)}.csv`, data:'﻿' + rows.map(r => r.map(q).join(';')).join('\r\n')}); } catch (x) {}
 }
