@@ -50,7 +50,7 @@ alter table public.rx_log enable row level security;
 revoke all on public.rx_sedes, public.rx_borrador, public.rx_actas, public.rx_log from anon, authenticated;
 
 -- Sedes (agregar una línea por cada sede nueva)
-insert into public.rx_sedes(code, nombre) values ('YAN', 'Plaza Yanuncay') on conflict (code) do update set nombre = excluded.nombre;
+insert into public.rx_sedes(code, nombre) values ('YAN', 'Plaza Yanuncay'), ('LLA', 'Llano Grande'), ('BOS', 'CC El Bosque') on conflict (code) do update set nombre = excluded.nombre;
 
 -- ---------- estado de la sede: borrador compartido + actas (sin firma ni fotos, para que sea liviano) ----------
 create or replace function public.rx_estado(p_sede text)
